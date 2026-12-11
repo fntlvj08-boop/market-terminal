@@ -57,7 +57,7 @@ async function quote(j){
    }
    if(j.history)try{data.candles=(await get(j.history)).map(x=>[x.localTradedAt,...['openPrice','highPrice','lowPrice','closePrice'].map(k=>num(x[k]))]).filter(x=>x.slice(1).every(Number.isFinite)).reverse().slice(-24)}catch{}
  }catch{}
- if((data.price==null||j.history&&!data.candles?.length)&&j.yahoo)try{const y=await yahoo(j.yahoo); data=data.price==null?y:{...data,candles:y.candles}}catch{}
+ if((data.price==null||j.history&&!data.candles?.length)&&j.yahoo)try{const y=await yahoo(j.yahoo); data=data.price==null?y:{...data,candles:y.candles,candleSource:y.source}}catch{}
  if(data.price==null&&j.section==='kr'&&!j.history){
    const code=j.url.split('/').at(-2);
    for(const suffix of ['.KS','.KQ'])try{data=await yahoo(code+suffix);break}catch{}
@@ -90,7 +90,7 @@ const newsTask=news(),rows=[];
 for(let i=0;i<jobs.length;i+=8)rows.push(...await Promise.all(jobs.slice(i,i+8).map(quote)));
 const articles=await newsTask;
 for(const k of ['kr','us']) if(articles[k].length<10)articles[k]=[...new Map([...articles[k],...(old.news?.[k]||[])].map(x=>[x.url,x])).values()].slice(0,15);
-for(let i=0;i<rows.length;i++)if(rows[i].price==null){const previous=old.rows?.find(x=>x.name===rows[i].name&&x.section===rows[i].section);if(previous?.price!=null)rows[i]={...previous,stale:true}}
+for(let i=0;i<rows.length;i++)if(rows[i].price==null){const previous=old.rows?.find(x=>x.name===rows[i].name&&x.section===rows[i].section);if(previous?.price!=null)rows[i]={...previous,stale:true,lastGoodAt:previous.lastGoodAt||old.at}}
 if(rows.filter(x=>x.price!=null&&!x.stale).length<rows.length/2)throw Error('시세 수집 실패');
 const snapshot={at:new Date().toISOString(),rows,news:articles};
 await fs.writeFile(path,JSON.stringify(snapshot));
