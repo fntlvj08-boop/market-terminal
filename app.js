@@ -43,19 +43,25 @@ function indexCard(row) {
   return '<article class="index"><h3>'+esc(row.name)+'</h3><div class="tick num"><span class="big">'+price(row)+'</span>'+pct(row)+'</div>'+quoteMeta(row)+candle(row.candles)+'</article>';
 }
 function sectorGrid(rows) {
-  const sectors = [...new Set(rows.map(row => row.group))];
-  return rows.map((row, index) => {
-    const tone = sectors.indexOf(row.group) % 5;
-    const first = !index || rows[index - 1].group !== row.group;
-    const stamp = instant(row.date);
-    const label = Number.isFinite(stamp)
-      ? time(new Date(stamp), {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})+' KST'
-      : '원본 시각 미제공';
-    return '<div class="stock-cell tone-'+tone+'" aria-label="'+esc(row.group)+'" title="'+esc(row.group+' · '+(row.source||'출처 미제공'))+'">'+
-      (first ? '<small class="sector-name">'+esc(row.group)+'</small>' : '')+
-      '<b>'+esc(row.name)+'</b><div class="stock-price">'+price(row)+' '+pct(row)+'</div>'+
-      '<small class="stock-time">'+(row.stale?'조회 실패 · 마지막 정상값<br>':'')+esc(label)+'</small></div>';
-  }).join('');
+  const groups = Array.from(new Set(rows.map(row=>row.group)), (name, index) => ({
+    name, index, rows:rows.filter(row=>row.group===name)
+  }));
+  // Keep each sector together and balance the heights of three independent lists.
+  const height = list => list.reduce((sum,group)=>sum+1+group.rows.length,0);
+  let columns=[groups], best=Infinity;
+  for(let left=1;left<groups.length-1;left++){
+    for(let right=left+1;right<groups.length;right++){
+      const lists=[groups.slice(0,left),groups.slice(left,right),groups.slice(right)];
+      const heights=lists.map(height);
+      const spread=Math.max(...heights)-Math.min(...heights);
+      if(spread<best){best=spread;columns=lists}
+    }
+  }
+  if(groups.length===2)columns=groups.map(group=>[group]);
+  return columns.map(list=>'<div class="tape"><div class="tape-label"><span>종목</span><span>현재가</span><span>등락률</span></div>'+
+    list.map(group=>'<h4 class="band tone-'+group.index%5+'">'+esc(group.name)+'</h4>'+
+      group.rows.map(row=>'<details class="ticker"><summary><b>'+esc(row.name)+'</b><span>'+price(row)+'</span>'+pct(row)+'</summary>'+quoteMeta(row)+'</details>').join('')
+    ).join('')+'</div>').join('');
 }
 function render(s){
  for(const region of ['kr','us']){
@@ -68,7 +74,9 @@ function render(s){
    $('kr-groups').innerHTML=sectorGrid(rows.filter(r=>r.group!=='지수'));
    continue;
  }
- const groups=[...new Set(rows.filter(r=>r.group!=='지수').map(r=>r.group))];if(region==='us' && groups.length)groups.unshift(groups.pop());
+ const stocks=rows.filter(r=>r.group!=='지수' && !r.group.includes('원자재'));
+ $('us-stocks').innerHTML=sectorGrid(stocks);
+ const groups=[...new Set(rows.filter(r=>r.group.includes('원자재')).map(r=>r.group))];if(region==='us' && groups.length)groups.unshift(groups.pop());
  $(region+'-groups').innerHTML=groups.map(g=>'<article><h3>'+esc(g)+'</h3>'+rows.filter(r=>r.group===g).map(r=>{const meta=[r.source,r.date,r.stale?'이전 수집값':''].filter(Boolean).join(' · ')||'제공처에서 수신 대기';return '<details><summary class="row num"><b>'+esc(r.name)+'</b><span>'+price(r)+'</span>'+pct(r)+'</summary><small class="meta">'+esc(meta)+(r.name==='공포·탐욕지수'?' · <a href="https://www.cnn.com/markets/fear-and-greed" target="_blank" rel="noopener">CNN 원문 ↗</a>':'')+'</small></details>'+quoteMeta(r)}).join('')+'</article>').join('');
  }
  $('articles').innerHTML=['kr','us'].map(k=>'<article><h3>'+(k==='kr'?'국내 주요뉴스':'해외 주요뉴스 · 한글 요약')+'</h3>'+s.news[k].map(n=>'<a target="_blank" rel="noopener" href="'+esc(n.url)+'"><small>'+esc(n.source)+' · '+esc(/^\d{14}$/.test(n.date)?n.date.slice(4,6)+'.'+n.date.slice(6,8)+' '+n.date.slice(8,10)+':'+n.date.slice(10,12):time(new Date(n.date),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))+'</small><p>'+esc(n.title||n.summary)+'</p>'+(n.title?'<small>'+esc(n.summary)+'</small>':'')+'</a>').join('')+'</article>').join('');
