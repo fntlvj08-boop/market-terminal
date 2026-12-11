@@ -44,6 +44,10 @@ async function quote(j){
    const price=num(r.closePrice),pct=num(r.fluctuationsRatio);
    if(!Number.isFinite(price)||!Number.isFinite(pct))throw Error();
    data={price,pct,date:r.localTradedAt,source:'네이버 증권'};
+   if(j.section==='kr' && j.url.includes('/stock/')){
+     const exchange=r.stockExchangeType?.code||r.stockExchangeType?.nameEng;
+     if(['KOSPI','KOSDAQ'].includes(exchange))data.exchange=exchange;
+   }
    if(j.section==='us' && j.url.includes('/stock/')) {
      const extra=r.overMarketPriceInfo;
      const session={PRE_MARKET:'장전',AFTER_MARKET:'장후',POST_MARKET:'장후'}[extra?.tradingSessionType];
@@ -92,7 +96,27 @@ const articles=await newsTask;
 for(const k of ['kr','us']) if(articles[k].length<10)articles[k]=[...new Map([...articles[k],...(old.news?.[k]||[])].map(x=>[x.url,x])).values()].slice(0,15);
 for(let i=0;i<rows.length;i++)if(rows[i].price==null){const previous=old.rows?.find(x=>x.name===rows[i].name&&x.section===rows[i].section);if(previous?.price!=null)rows[i]={...previous,stale:true,lastGoodAt:previous.lastGoodAt||old.at}}
 if(rows.filter(x=>x.price!=null&&!x.stale).length<rows.length/2)throw Error('시세 수집 실패');
-const snapshot={at:new Date().toISOString(),rows,news:articles};
+// Share the same index histories across every visitor. Refresh long histories daily.
+const symbols={'코스피':'^KS11','코스닥':'^KQ11','나스닥':'^IXIC'};
+async function history(symbol,interval,range){
+  const url='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval='+interval+'&range='+range;
+  const result=(await get(url)).chart.result[0];
+  const values=result.indicators.quote[0];
+  const bars=(result.timestamp||[]).map((t,i)=>[t,values.open[i],values.high[i],values.low[i],values.close[i]]).filter(bar=>bar.every(Number.isFinite)).slice(-100);
+  if(!bars.length)throw Error('empty history');
+  return {at:new Date().toISOString(),bars};
+}
+const chartHistory={};
+await Promise.all(Object.entries(symbols).map(async ([name,symbol])=>{
+  chartHistory[name]={...old.chartHistory?.[name]};
+  for(const [key,interval,range] of [['1','1m','1d'],['D','1d','6mo'],['W','1wk','2y'],['M','1mo','5y']]){
+    const previous=chartHistory[name][key];
+    if(key!=='1' && previous && Date.now()-Date.parse(previous.at)<86400000)continue;
+    try{chartHistory[name][key]=await history(symbol,interval,range)}catch{/* Preserve the last genuine OHLC series. */}
+  }
+}));
+const snapshot={at:new Date().toISOString(),rows,news:articles,chartHistory};
 await fs.writeFile(path,JSON.stringify(snapshot));
 console.log('시세',rows.length,'미수신',rows.filter(x=>x.price==null).map(x=>x.name),'차트',rows.filter(x=>x.group==='지수').map(x=>x.candles?.length),'뉴스',articles.kr.length,articles.us.length);
+
 

@@ -39,8 +39,183 @@ function completedIndex(row, at) {
   return {...row,price:last[4],pct:prev?.[4]?(last[4]/prev[4]-1)*100:null,tradeDay:'미국 거래일 '+day,
     date:Number.isFinite(instant(last[0]))?last[0]:matching?row.date:null,source:row.candleSource||row.source,candles:bars};
 }
+const stockSymbols={
+ "삼성전자": "KRX:005930",
+ "SK하이닉스": "KRX:000660",
+ "주성엔지니어링": "KRX:036930",
+ "서진시스템": "KRX:178320",
+ "HPSP": "KRX:403870",
+ "한미반도체": "KRX:042700",
+ "가온칩스": "KRX:399720",
+ "에이직랜드": "KRX:445090",
+ "켐트로닉스": "KRX:089010",
+ "동진쎄미켐": "KRX:005290",
+ "HD현대일렉트릭": "KRX:267260",
+ "LS ELECTRIC": "KRX:010120",
+ "산일전기": "KRX:062040",
+ "셀트리온": "KRX:068270",
+ "삼성바이오로직스": "KRX:207940",
+ "알테오젠": "KRX:196170",
+ "보로노이": "KRX:310210",
+ "SK바이오팜": "KRX:326030",
+ "레인보우로보틱스": "KRX:277810",
+ "현대모비스": "KRX:012330",
+ "두산로보틱스": "KRX:454910",
+ "로보스타": "KRX:090360",
+ "로보티즈": "KRX:108490",
+ "휴림로봇": "KRX:090710",
+ "LG에너지솔루션": "KRX:373220",
+ "에코프로비엠": "KRX:247540",
+ "에코프로": "KRX:086520",
+ "삼성SDI": "KRX:006400",
+ "이수스페셜티케미컬": "KRX:457190",
+ "POSCO홀딩스": "KRX:005490",
+ "포스코퓨처엠": "KRX:003670",
+ "필에너지": "KRX:378340",
+ "NAVER": "KRX:035420",
+ "삼성에스디에스": "KRX:018260",
+ "카카오": "KRX:035720",
+ "이스트소프트": "KRX:047560",
+ "셀바스AI": "KRX:108860",
+ "한전기술": "KRX:052690",
+ "우리기술": "KRX:032820",
+ "우진엔텍": "KRX:457550",
+ "신한지주": "KRX:055550",
+ "우리금융지주": "KRX:316140",
+ "삼성생명": "KRX:032830",
+ "카카오뱅크": "KRX:323410",
+ "삼성증권": "KRX:016360",
+ "현대차": "KRX:005380",
+ "삼성중공업": "KRX:010140",
+ "LIG디펜스앤에어로스페이스": "KRX:079550",
+ "아이쓰리시스템": "KRX:214430",
+ "한화비전": "KRX:489790",
+ "현대건설": "KRX:000720",
+ "GS건설": "KRX:006360",
+ "전진건설로봇": "KRX:079900",
+ "한화솔루션": "KRX:009830",
+ "HD현대에너지솔루션": "KRX:322000",
+ "OCI홀딩스": "KRX:010060",
+ "씨에스윈드": "KRX:112610",
+ "알파벳 A": "NASDAQ:GOOGL",
+ "모더나": "NASDAQ:MRNA",
+ "스페이스X": "NASDAQ:SPCX",
+ "앤트로픽": "NASDAQ:ANT",
+ "앨버말": "NYSE:ALB",
+ "리튬아메리카스": "NYSE:LAC",
+ "오라클": "NYSE:ORCL",
+ "샌디스크": "NASDAQ:SNDK",
+ "Direxion MSCI 한국 3X ETF": "AMEX:KORU",
+ "엔비디아": "NASDAQ:NVDA",
+ "인텔": "NASDAQ:INTC",
+ "AMD": "NASDAQ:AMD",
+ "테슬라": "NASDAQ:TSLA",
+ "메타": "NASDAQ:META",
+ "화이자": "NYSE:PFE",
+ "코카콜라": "NYSE:KO",
+ "펩시코": "NASDAQ:PEP",
+ "존슨앤드존슨": "NYSE:JNJ",
+ "머크": "NYSE:MRK",
+ "마이크로소프트": "NASDAQ:MSFT",
+ "브로드컴": "NASDAQ:AVGO",
+ "아이온큐": "NYSE:IONQ",
+ "리게티 컴퓨팅": "NASDAQ:RGTI"
+};
+const kosdaqCodes=new Set('036930 196170 277810 108490 247540 086520 178320 403870 399720 445090 089010 005290 310210 090360 090710 378340 047560 108860 032820 457550 214430'.split(' '));
+const benchmarks=[['코스피','KRX:KOSPI'],['코스닥','KRX:KOSDAQ'],['나스닥','NASDAQ:IXIC']];
+const periods=[['1','1분봉'],['D','일봉'],['W','주봉'],['M','월봉']];
+function chartUrl(symbol,interval){return 'https://kr.tradingview.com/chart/?symbol='+encodeURIComponent(symbol)+'&interval='+interval}
+function mountChart(host,symbol,interval){
+  const shell=document.createElement('div');
+  shell.className='tradingview-widget-container';
+  const canvas=document.createElement('div');
+  canvas.className='tradingview-widget-container__widget';
+  shell.append(canvas);
+  const status=document.createElement('small');
+  status.textContent='차트 연결 중…';
+  host.replaceChildren(status,shell);
+  const loader=document.createElement('script');
+  loader.async=true;
+  loader.src='https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+  loader.textContent=JSON.stringify({autosize:true,symbol,interval,timezone:'Asia/Seoul',theme:'dark',style:'1',locale:'kr',allow_symbol_change:false,hide_top_toolbar:true,hide_side_toolbar:true,calendar:false,withdateranges:false,save_image:false,support_host:'https://www.tradingview.com'});
+  const unavailable=()=>{status.textContent='차트 연결 대기 · 원문에서 확인'};
+  function fallback(){
+    if(!shell.isConnected)return;
+    const cached=savedCandles(host);
+    if(cached){host.innerHTML=cached}else{unavailable()}
+  }
+  loader.onerror=fallback;
+  shell.append(loader);
+  setTimeout(()=>{if(!shell.querySelector('iframe'))fallback()},10000);
+}
+function savedCandles(host){
+  const entry=benchmarks.find(item=>item[1]===host.dataset.symbol);
+  if(!entry||!snapshot)return '';
+  const interval=host.dataset.interval;
+  const cached=snapshot.chartHistory?.[entry[0]]?.[interval];
+  const row=snapshot.rows.find(item=>item.name===entry[0]);
+  const bars=cached?.bars || (interval==='D'?row?.candles:[]);
+  if(!bars?.length)return '';
+  const points=bars.slice(-44);
+  const low=Math.min(...points.map(b=>b[3])),high=Math.max(...points.map(b=>b[2]));
+  const y=n=>14+110*(high-n)/(high-low||1);
+  const fmt=n=>Number(n).toLocaleString('ko-KR',{maximumFractionDigits:1});
+  const tick=t=>typeof t==='number'?time(new Date(t*1000),interval==='1'?{hour:'2-digit',minute:'2-digit'}:{month:'2-digit',day:'2-digit'}):String(t).slice(0,10);
+  const sticks=points.map((bar,i)=>{
+    const x=4+i*220/points.length,color=bar[4]>=bar[1]?'#ff8095':'#77baff';
+    return '<g fill="'+color+'" stroke="'+color+'"><title>'+esc(tick(bar[0])+' · 시 '+fmt(bar[1])+' 고 '+fmt(bar[2])+' 저 '+fmt(bar[3])+' 종 '+fmt(bar[4]))+'</title><path d="M'+x+' '+y(bar[2])+'V'+y(bar[3])+'"/><rect x="'+(x-1.6)+'" y="'+Math.min(y(bar[1]),y(bar[4]))+'" width="3.2" height="'+Math.max(1,Math.abs(y(bar[1])-y(bar[4])))+'"/></g>';
+  }).join('');
+  return '<div class="cached-chart"><span>저장 시세 · '+esc(tick(points.at(-1)[0]))+'</span><svg viewBox="0 0 280 145" role="img" aria-label="저장된 캔들 차트">'+[high,(high+low)/2,low].map(n=>'<path d="M0 '+y(n)+'h222" stroke="#32455e"/><text x="226" y="'+(y(n)+3)+'">'+esc(fmt(n))+'</text>').join('')+sticks+'<text x="2" y="141">'+esc(tick(points[0][0]))+'</text><text x="162" y="141">'+esc(tick(points.at(-1)[0]))+'</text></svg></div>';
+}
+function buildCharts(){
+  const matrix=$('matrix');
+  const observer='IntersectionObserver' in window ? new IntersectionObserver(entries=>{
+    for(const entry of entries)if(entry.isIntersecting){
+      observer.unobserve(entry.target);
+      mountChart(entry.target,entry.target.dataset.symbol,entry.target.dataset.interval);
+    }
+  },{rootMargin:'260px'}):null;
+  benchmarks.forEach(([name,symbol],i)=>{
+    const line=document.createElement('section');
+    line.className='chart-line';line.id='benchmark-'+i;
+    const heading=document.createElement('h3');heading.textContent=name;
+    const grid=document.createElement('div');grid.className='chart-grid';
+    line.append(heading,grid);matrix.append(line);
+    for(const [interval,label] of periods){
+      const pane=document.createElement('div');pane.className='chart-pane';
+      pane.innerHTML='<div class="chart-top"><b>'+label+'</b><a target="_blank" rel="noopener" href="'+esc(chartUrl(symbol,interval))+'">TradingView ↗</a></div><div class="chart-host"></div>';
+      grid.append(pane);
+      const host=pane.lastElementChild;
+      host.dataset.symbol=symbol;host.dataset.interval=interval;
+      if(observer)observer.observe(host);else mountChart(host,symbol,interval);
+    }
+  });
+}
+function bindStockCharts(){
+  const dialog=$('stock-dialog');let selected;
+  function show(interval){
+    $('periods').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.interval===interval)));
+    $('stock-link').href=chartUrl(selected,interval);
+    mountChart($('stock-host'),selected,interval);
+  }
+  $('periods').innerHTML=periods.map(([id,label])=>'<button data-interval="'+id+'">'+label+'</button>').join('');
+  $('periods').onclick=e=>{if(e.target.dataset.interval)show(e.target.dataset.interval)};
+  for(const id of ['kr-groups','us-stocks'])$(id).onclick=e=>{
+    const button=e.target.closest('button[data-stock]');if(!button)return;
+    const row=snapshot?.rows.find(r=>r.name===button.dataset.stock);
+    selected=stockSymbols[button.dataset.stock];if(!row||!selected)return;
+    $('stock-heading').textContent=row.name+' · '+selected;
+    $('stock-meta').innerHTML=price(row)+' '+pct(row)+quoteMeta(row);
+    dialog.showModal();show('D');
+  };
+  $('close-chart').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>$('stock-host').replaceChildren());
+}
+
 function indexCard(row) {
-  return '<article class="index"><h3>'+esc(row.name)+'</h3><div class="tick num"><span class="big">'+price(row)+'</span>'+pct(row)+'</div>'+quoteMeta(row)+candle(row.candles)+'</article>';
+  const i=benchmarks.findIndex(([name])=>name===row.name);
+  const title=i<0?esc(row.name):'<a href="#benchmark-'+i+'">'+esc(row.name)+'</a>';
+  return '<article class="index"><h3>'+title+'</h3><div class="tick num"><span class="big">'+price(row)+'</span>'+pct(row)+'</div>'+quoteMeta(row)+'</article>';
 }
 function sectorGrid(rows) {
   const groups = Array.from(new Set(rows.map(row=>row.group)), (name, index) => ({
@@ -60,7 +235,10 @@ function sectorGrid(rows) {
   if(groups.length===2)columns=groups.map(group=>[group]);
   return columns.map(list=>'<div class="tape"><div class="tape-label"><span>종목</span><span>현재가</span><span>등락률</span></div>'+
     list.map(group=>'<h4 class="band tone-'+group.index%5+'">'+esc(group.name)+'</h4>'+
-      group.rows.map(row=>'<details class="ticker"><summary><b>'+esc(row.name)+'</b><span>'+price(row)+'</span>'+pct(row)+'</summary>'+quoteMeta(row)+'</details>').join('')
+      group.rows.map(row=>{
+        const isKosdaq=row.exchange?row.exchange==='KOSDAQ':kosdaqCodes.has(stockSymbols[row.name]?.split(':')[1]);
+        return '<button class="stock-row'+(isKosdaq?' kosdaq':'')+'" data-stock="'+esc(row.name)+'" aria-label="'+esc(row.name+(isKosdaq?' 코스닥':'')+' 차트 열기')+'"><b>'+esc(row.name)+'</b><span>'+price(row)+'</span>'+pct(row)+'</button>';
+      }).join('')
     ).join('')+'</div>').join('');
 }
 function render(s){
@@ -76,8 +254,7 @@ function render(s){
  }
  const stocks=rows.filter(r=>r.group!=='지수' && !r.group.includes('원자재'));
  $('us-stocks').innerHTML=sectorGrid(stocks);
- const groups=[...new Set(rows.filter(r=>r.group.includes('원자재')).map(r=>r.group))];if(region==='us' && groups.length)groups.unshift(groups.pop());
- $(region+'-groups').innerHTML=groups.map(g=>'<article><h3>'+esc(g)+'</h3>'+rows.filter(r=>r.group===g).map(r=>{const meta=[r.source,r.date,r.stale?'이전 수집값':''].filter(Boolean).join(' · ')||'제공처에서 수신 대기';return '<details><summary class="row num"><b>'+esc(r.name)+'</b><span>'+price(r)+'</span>'+pct(r)+'</summary><small class="meta">'+esc(meta)+(r.name==='공포·탐욕지수'?' · <a href="https://www.cnn.com/markets/fear-and-greed" target="_blank" rel="noopener">CNN 원문 ↗</a>':'')+'</small></details>'+quoteMeta(r)}).join('')+'</article>').join('');
+ $('us-groups').innerHTML=rows.filter(r=>r.group.includes('원자재')).map(r=>'<details><summary><b>'+esc(r.name)+'</b><strong>'+price(r)+'</strong>'+pct(r)+'</summary>'+quoteMeta(r)+'</details>').join('');
  }
  $('articles').innerHTML=['kr','us'].map(k=>'<article><h3>'+(k==='kr'?'국내 주요뉴스':'해외 주요뉴스 · 한글 요약')+'</h3>'+s.news[k].map(n=>'<a target="_blank" rel="noopener" href="'+esc(n.url)+'"><small>'+esc(n.source)+' · '+esc(/^\d{14}$/.test(n.date)?n.date.slice(4,6)+'.'+n.date.slice(6,8)+' '+n.date.slice(8,10)+':'+n.date.slice(10,12):time(new Date(n.date),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))+'</small><p>'+esc(n.title||n.summary)+'</p>'+(n.title?'<small>'+esc(n.summary)+'</small>':'')+'</a>').join('')+'</article>').join('');
  $('asof').textContent='수집 '+time(new Date(s.at),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' KST · 15분 예약 수집';
@@ -126,3 +303,5 @@ if(!window.previewOnly){
   $('refresh').textContent='저장본 미리보기';
   $('refresh').disabled=true;
 }
+
+if(typeof document.createElement==='function'){buildCharts();bindStockCharts()}
