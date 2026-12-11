@@ -44,6 +44,10 @@ async function quote(j){
    const price=num(r.closePrice),pct=num(r.fluctuationsRatio);
    if(!Number.isFinite(price)||!Number.isFinite(pct))throw Error();
    data={price,pct,date:r.localTradedAt,source:'네이버 증권'};
+   if(j.section==='kr' && j.url.includes('/stock/')){
+     const exchange=r.stockExchangeType?.code||r.stockExchangeType?.nameEng;
+     if(['KOSPI','KOSDAQ'].includes(exchange))data.exchange=exchange;
+   }
    if(j.section==='us' && j.url.includes('/stock/')) {
      const extra=r.overMarketPriceInfo;
      const session={PRE_MARKET:'장전',AFTER_MARKET:'장후',POST_MARKET:'장후'}[extra?.tradingSessionType];
@@ -57,7 +61,7 @@ async function quote(j){
    }
    if(j.history)try{data.candles=(await get(j.history)).map(x=>[x.localTradedAt,...['openPrice','highPrice','lowPrice','closePrice'].map(k=>num(x[k]))]).filter(x=>x.slice(1).every(Number.isFinite)).reverse().slice(-24)}catch{}
  }catch{}
- if((data.price==null||j.history&&!data.candles?.length)&&j.yahoo)try{const y=await yahoo(j.yahoo); data=data.price==null?y:{...data,candles:y.candles}}catch{}
+ if((data.price==null||j.history&&!data.candles?.length)&&j.yahoo)try{const y=await yahoo(j.yahoo); data=data.price==null?y:{...data,candles:y.candles,candleSource:y.source}}catch{}
  if(data.price==null&&j.section==='kr'&&!j.history){
    const code=j.url.split('/').at(-2);
    for(const suffix of ['.KS','.KQ'])try{data=await yahoo(code+suffix);break}catch{}
@@ -65,7 +69,19 @@ async function quote(j){
  if(j.name==='공포·탐욕지수')try{const r=(await get('https://production.dataviz.cnn.io/index/fearandgreed/graphdata')).fear_and_greed;
    if(Number.isFinite(r.score)&&r.previous_close>0)data={price:r.score,pct:(r.score/r.previous_close-1)*100,date:r.timestamp,source:'CNN'};
  }catch{}
- if(!j.history)delete data.candles;
+ if(!j.history && j.url?.includes('/stock/')){
+   const prior=old.rows?.find(r=>r.name===j.name);
+   const day=String(data.date||'').slice(0,10);
+   if(!data.candles?.length && day && day!==prior?.historyDay){
+     try{
+       const bars=await get(j.url.replace(/\/basic$/,'/price?pageSize=50&page=1'));
+       data.candles=bars.map(x=>[x.localTradedAt,...['openPrice','highPrice','lowPrice','closePrice'].map(k=>num(x[k]))])
+         .filter(b=>b[0]&&b.slice(1).every(Number.isFinite)).reverse();
+       if(data.candles.length)data.historyDay=day;
+     }catch{}
+   }
+   if(!data.candles?.length && prior?.candles?.length){data.candles=prior.candles;data.historyDay=prior.historyDay}
+ }else if(!j.history)delete data.candles;
  return {name:j.name,section:j.section,group:j.group,unit:j.unit,...data};
 }
 const clean=s=>String(s||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').trim();
@@ -90,9 +106,35 @@ const newsTask=news(),rows=[];
 for(let i=0;i<jobs.length;i+=8)rows.push(...await Promise.all(jobs.slice(i,i+8).map(quote)));
 const articles=await newsTask;
 for(const k of ['kr','us']) if(articles[k].length<10)articles[k]=[...new Map([...articles[k],...(old.news?.[k]||[])].map(x=>[x.url,x])).values()].slice(0,15);
-for(let i=0;i<rows.length;i++)if(rows[i].price==null){const previous=old.rows?.find(x=>x.name===rows[i].name&&x.section===rows[i].section);if(previous?.price!=null)rows[i]={...previous,stale:true}}
+for(let i=0;i<rows.length;i++)if(rows[i].price==null){const previous=old.rows?.find(x=>x.name===rows[i].name&&x.section===rows[i].section);if(previous?.price!=null)rows[i]={...previous,stale:true,lastGoodAt:previous.lastGoodAt||old.at}}
 if(rows.filter(x=>x.price!=null&&!x.stale).length<rows.length/2)throw Error('시세 수집 실패');
-const snapshot={at:new Date().toISOString(),rows,news:articles};
+// Share the same index histories across every visitor. Refresh long histories daily.
+const symbols={'코스피':'^KS11','코스닥':'^KQ11','나스닥':'^IXIC'};
+async function history(symbol,interval,range){
+  const url='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval='+interval+'&range='+range;
+  const result=(await get(url)).chart.result[0];
+  const values=result.indicators.quote[0];
+  const bars=(result.timestamp||[]).map((t,i)=>[t,values.open[i],values.high[i],values.low[i],values.close[i]]).filter(bar=>bar.every(Number.isFinite)).slice(-100);
+  if(!bars.length)throw Error('empty history');
+  return {at:new Date().toISOString(),bars};
+}
+const chartHistory={};
+await Promise.all(Object.entries(symbols).map(async ([name,symbol])=>{
+  chartHistory[name]={...old.chartHistory?.[name]};
+  for(const [key,interval,range] of [['1','1m','1d'],['D','1d','6mo'],['W','1wk','2y'],['M','1mo','5y']]){
+    const previous=chartHistory[name][key];
+    if(key!=='1' && previous && Date.now()-Date.parse(previous.at)<86400000)continue;
+    try{chartHistory[name][key]=await history(symbol,interval,range)}catch{/* Preserve the last genuine OHLC series. */}
+  }
+}));
+const observations={...old.observations};
+for(const row of rows){
+  const t=Math.floor(Date.parse(row.date)/1000);
+  if(row.stale||!Number.isFinite(t)||!Number.isFinite(row.price))continue;
+  const points=new Map(observations[row.name]||[]);
+  points.set(t,row.price);
+  observations[row.name]=[...points].sort((a,b)=>a[0]-b[0]).slice(-60);
+}
+const snapshot={at:new Date().toISOString(),rows,news:articles,chartHistory,observations};
 await fs.writeFile(path,JSON.stringify(snapshot));
 console.log('시세',rows.length,'미수신',rows.filter(x=>x.price==null).map(x=>x.name),'차트',rows.filter(x=>x.group==='지수').map(x=>x.candles?.length),'뉴스',articles.kr.length,articles.us.length);
-
