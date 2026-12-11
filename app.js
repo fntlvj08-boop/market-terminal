@@ -323,10 +323,14 @@ function update() {
   if (pending) return pending;
   pending=(async()=>{
     try {
-      const res=await fetch('./market.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      const url=window.previewOnly?'https://raw.githubusercontent.com/fntlvj08-boop/market-terminal/main/market.json':'./market.json';
+      const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
       if(!res.ok)throw Error('snapshot unavailable');
-      accept(await res.json());
-      try{localStorage.setItem(storageKey,JSON.stringify(snapshot))}catch{}
+      const received=await res.json();
+      const prior=snapshot;
+      accept(received);
+      if(!window.previewOnly){try{localStorage.setItem(storageKey,JSON.stringify(snapshot))}catch{}}
+      return {prior, latest:snapshot, older:instant(received.at)<instant(snapshot.at)};
     }catch {
       if(snapshot)render(snapshot);
       $('asof').textContent=snapshot?'조회 실패 · 마지막 정상 수집 '+time(new Date(snapshot.at),dateOptions)+' KST':'조회 실패 · 저장된 정상값 없음';
@@ -343,11 +347,26 @@ if(!window.previewOnly){
   document.addEventListener('visibilitychange',visibleRefresh);
   setInterval(visibleRefresh,60000);
   visibleRefresh();
-  $('refresh').onclick=update;
   if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
-}else{
-  $('refresh').textContent='저장본 미리보기';
-  $('refresh').disabled=true;
 }
 
 if(typeof document.createElement==='function'){buildCharts();bindStockCharts()}
+
+async function refreshAll(){
+  const button=$('refresh'), status=$('batch-status');
+  if(button.disabled)return;
+  button.disabled=true;button.textContent='전체 확인 중…';
+  status.textContent='최근 수집본을 조회하고 있습니다.';
+  try{
+    const result=await update();
+    if(!result){status.textContent=snapshot?'연결 실패 · 마지막 정상 데이터 유지':'연결 실패 · 저장된 데이터 없음';return}
+    const {prior,latest,older}=result;
+    const prices=new Map((prior?.rows||[]).map(row=>[row.section+'|'+row.name,row.price]));
+    const changed=latest.rows.filter(row=>Number.isFinite(row.price)&&!row.stale&&prices.has(row.section+'|'+row.name)&&prices.get(row.section+'|'+row.name)!==row.price).length;
+    const stale=latest.rows.filter(row=>row.stale||!Number.isFinite(row.price)).length;
+    const label=older?'이전 응답 · 최신 저장본 유지':prior?.at===latest.at?'새 수집본 없음':'수집본 반영';
+    const checked=time(new Date(),{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    status.textContent=checked+' KST 확인 · '+label+' · '+latest.rows.length+'개 시세'+(prior?' 중 가격 변경 '+changed+'개':'')+(stale?' · 미수신/이전값 '+stale+'개':'')+' · 뉴스 '+(latest.news.kr.length+latest.news.us.length)+'건';
+  }finally{button.disabled=false;button.textContent='전체 데이터 업데이트'}
+}
+$('refresh').onclick=refreshAll;
