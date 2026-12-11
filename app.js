@@ -125,7 +125,36 @@ const kosdaqCodes=new Set('036930 196170 277810 108490 247540 086520 178320 4038
 const benchmarks=[['코스피','KRX:KOSPI'],['코스닥','KRX:KOSDAQ'],['나스닥','NASDAQ:IXIC']];
 const periods=[['1','1분봉'],['D','일봉'],['W','주봉'],['M','월봉']];
 function chartUrl(symbol,interval){return 'https://kr.tradingview.com/chart/?symbol='+encodeURIComponent(symbol)+'&interval='+interval}
-function mountChart(host,symbol,interval){
+const symbolNames=new Map([...benchmarks,...Object.entries(stockSymbols)].map(([name,symbol])=>[symbol,name]));
+function observationChart(symbol){
+  const name=symbolNames.get(symbol);
+  const points=[...new Map([...(window.bhObservations?.[name]||[]),...(snapshot?.observations?.[name]||[])])].sort((a,b)=>a[0]-b[0]).slice(-60);
+  if(points.length<2)return '';
+  const prices=points.map(p=>p[1]),lo=Math.min(...prices),hi=Math.max(...prices);
+  const x=t=>5+238*(t-points[0][0])/(points.at(-1)[0]-points[0][0]||1);
+  const y=p=>hi===lo?54:10+80*(hi-p)/(hi-lo);
+  const line=points.map(([t,p])=>x(t)+','+y(p)).join(' ');
+  const when=t=>time(new Date(t*1000),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  return '<div class="cached-chart"><span>수집 관측가 · '+points.length+'개 · 비정기 간격</span><svg viewBox="0 0 312 108" aria-label="실제 수집 가격 추이"><polyline points="'+line+'" fill="none" stroke="#6be5c1" stroke-width="2"/>'+[lo,hi].filter((n,i)=>!i||n!==lo).map(p=>'<text x="247" y="'+(y(p)+3)+'">'+esc(p.toLocaleString('ko-KR'))+'</text>').join('')+'</svg><span>'+esc(when(points[0][0]))+' – '+esc(when(points.at(-1)[0]))+' KST</span></div>';
+}
+function mountChart(host,symbol,interval,live=false){
+  host.dataset.symbol=symbol;host.dataset.interval=interval;
+  host.dataset.mode=live?'live':'saved';
+  const cached=savedCandles(host)||observationChart(symbol);
+  if(!live && cached){
+    host.innerHTML=cached;
+    const button=document.createElement('button');
+    button.className='chart-switch';button.textContent='라이브 차트 열기';
+    button.onclick=()=>mountChart(host,symbol,interval,true);
+    host.append(button);return;
+  }
+  if(cached){
+    const button=document.createElement('button');button.className='chart-switch';button.textContent='저장 차트';
+    button.onclick=()=>mountChart(host,symbol,interval);
+    mountExternal(host,symbol,interval);host.append(button);
+  }else{mountExternal(host,symbol,interval)}
+}
+function mountExternal(host,symbol,interval){
   const shell=document.createElement('div');
   shell.className='tradingview-widget-container';
   const canvas=document.createElement('div');
@@ -141,20 +170,35 @@ function mountChart(host,symbol,interval){
   const unavailable=()=>{status.textContent='차트 연결 대기 · 원문에서 확인'};
   function fallback(){
     if(!shell.isConnected)return;
-    const cached=savedCandles(host);
-    if(cached){host.innerHTML=cached}else{unavailable()}
+    const cached=savedCandles(host)||observationChart(symbol);
+    if(cached){mountChart(host,symbol,interval)}else{unavailable()}
   }
   loader.onerror=fallback;
   shell.append(loader);
   setTimeout(()=>{if(!shell.querySelector('iframe'))fallback()},10000);
 }
 function savedCandles(host){
-  const entry=benchmarks.find(item=>item[1]===host.dataset.symbol);
-  if(!entry||!snapshot)return '';
+  const name=symbolNames.get(host.dataset.symbol);
+  if(!name||!snapshot)return '';
   const interval=host.dataset.interval;
-  const cached=snapshot.chartHistory?.[entry[0]]?.[interval];
-  const row=snapshot.rows.find(item=>item.name===entry[0]);
-  const bars=cached?.bars || (interval==='D'?row?.candles:[]);
+  const cached=snapshot.chartHistory?.[name]?.[interval];
+  const row=snapshot.rows.find(item=>item.name===name);
+  const daily=row?.candles||[];
+  let bars=cached?.bars;
+  let derived=false;
+  if(!bars?.length && interval==='D')bars=daily;
+  if(!bars?.length && ['W','M'].includes(interval) && daily.length){
+    const groups=new Map();
+    for(const [stamp,o,h,l,c] of daily){
+      const day=String(stamp).slice(0,10),date=new Date(day+'T00:00:00Z');
+      if(!Number.isFinite(+date))continue;
+      date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+      const key=interval==='M'?day.slice(0,7):date.toISOString().slice(0,10);
+      const prev=groups.get(key);
+      groups.set(key,prev?[day,prev[1],Math.max(h,prev[2]),Math.min(l,prev[3]),c]:[day,o,h,l,c]);
+    }
+    bars=[...groups.values()];derived=true;
+  }
   if(!bars?.length)return '';
   const points=bars.slice(-44);
   const low=Math.min(...points.map(b=>b[3])),high=Math.max(...points.map(b=>b[2]));
@@ -165,7 +209,7 @@ function savedCandles(host){
     const x=4+i*220/points.length,color=bar[4]>=bar[1]?'#ff8095':'#77baff';
     return '<g fill="'+color+'" stroke="'+color+'"><title>'+esc(tick(bar[0])+' · 시 '+fmt(bar[1])+' 고 '+fmt(bar[2])+' 저 '+fmt(bar[3])+' 종 '+fmt(bar[4]))+'</title><path d="M'+x+' '+y(bar[2])+'V'+y(bar[3])+'"/><rect x="'+(x-1.6)+'" y="'+Math.min(y(bar[1]),y(bar[4]))+'" width="3.2" height="'+Math.max(1,Math.abs(y(bar[1])-y(bar[4])))+'"/></g>';
   }).join('');
-  return '<div class="cached-chart"><span>저장 시세 · '+esc(tick(points.at(-1)[0]))+'</span><svg viewBox="0 0 280 145" role="img" aria-label="저장된 캔들 차트">'+[high,(high+low)/2,low].map(n=>'<path d="M0 '+y(n)+'h222" stroke="#32455e"/><text x="226" y="'+(y(n)+3)+'">'+esc(fmt(n))+'</text>').join('')+sticks+'<text x="2" y="141">'+esc(tick(points[0][0]))+'</text><text x="162" y="141">'+esc(tick(points.at(-1)[0]))+'</text></svg></div>';
+  return '<div class="cached-chart"><span>저장 시세 '+(derived?'· 일봉 집계(부분기간 포함) ':'')+'· '+esc(tick(points.at(-1)[0]))+'</span><svg viewBox="0 0 280 145" role="img" aria-label="저장된 캔들 차트">'+[high,(high+low)/2,low].map(n=>'<path d="M0 '+y(n)+'h222" stroke="#32455e"/><text x="226" y="'+(y(n)+3)+'">'+esc(fmt(n))+'</text>').join('')+sticks+'<text x="2" y="141">'+esc(tick(points[0][0]))+'</text><text x="162" y="141">'+esc(tick(points.at(-1)[0]))+'</text></svg></div>';
 }
 function buildCharts(){
   const matrix=$('matrix');
@@ -187,7 +231,8 @@ function buildCharts(){
       grid.append(pane);
       const host=pane.lastElementChild;
       host.dataset.symbol=symbol;host.dataset.interval=interval;
-      if(observer)observer.observe(host);else mountChart(host,symbol,interval);
+      if(savedCandles(host)||observationChart(symbol))mountChart(host,symbol,interval);
+      else if(observer)observer.observe(host);else mountChart(host,symbol,interval);
     }
   });
 }
@@ -272,6 +317,7 @@ function accept(next) {
   const merged={...next,rows};
   render(merged);
   snapshot=merged;
+  document.querySelectorAll?.('.chart-host[data-mode="saved"]').forEach(host=>mountChart(host,host.dataset.symbol,host.dataset.interval));
 }
 function update() {
   if (pending) return pending;

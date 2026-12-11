@@ -69,7 +69,19 @@ async function quote(j){
  if(j.name==='공포·탐욕지수')try{const r=(await get('https://production.dataviz.cnn.io/index/fearandgreed/graphdata')).fear_and_greed;
    if(Number.isFinite(r.score)&&r.previous_close>0)data={price:r.score,pct:(r.score/r.previous_close-1)*100,date:r.timestamp,source:'CNN'};
  }catch{}
- if(!j.history)delete data.candles;
+ if(!j.history && j.url?.includes('/stock/')){
+   const prior=old.rows?.find(r=>r.name===j.name);
+   const day=String(data.date||'').slice(0,10);
+   if(!data.candles?.length && day && day!==prior?.historyDay){
+     try{
+       const bars=await get(j.url.replace(/\/basic$/,'/price?pageSize=50&page=1'));
+       data.candles=bars.map(x=>[x.localTradedAt,...['openPrice','highPrice','lowPrice','closePrice'].map(k=>num(x[k]))])
+         .filter(b=>b[0]&&b.slice(1).every(Number.isFinite)).reverse();
+       if(data.candles.length)data.historyDay=day;
+     }catch{}
+   }
+   if(!data.candles?.length && prior?.candles?.length){data.candles=prior.candles;data.historyDay=prior.historyDay}
+ }else if(!j.history)delete data.candles;
  return {name:j.name,section:j.section,group:j.group,unit:j.unit,...data};
 }
 const clean=s=>String(s||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').trim();
@@ -115,8 +127,14 @@ await Promise.all(Object.entries(symbols).map(async ([name,symbol])=>{
     try{chartHistory[name][key]=await history(symbol,interval,range)}catch{/* Preserve the last genuine OHLC series. */}
   }
 }));
-const snapshot={at:new Date().toISOString(),rows,news:articles,chartHistory};
+const observations={...old.observations};
+for(const row of rows){
+  const t=Math.floor(Date.parse(row.date)/1000);
+  if(row.stale||!Number.isFinite(t)||!Number.isFinite(row.price))continue;
+  const points=new Map(observations[row.name]||[]);
+  points.set(t,row.price);
+  observations[row.name]=[...points].sort((a,b)=>a[0]-b[0]).slice(-60);
+}
+const snapshot={at:new Date().toISOString(),rows,news:articles,chartHistory,observations};
 await fs.writeFile(path,JSON.stringify(snapshot));
 console.log('시세',rows.length,'미수신',rows.filter(x=>x.price==null).map(x=>x.name),'차트',rows.filter(x=>x.group==='지수').map(x=>x.candles?.length),'뉴스',articles.kr.length,articles.us.length);
-
-

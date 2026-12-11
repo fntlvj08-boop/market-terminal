@@ -1,6 +1,6 @@
-const CACHE = 'bh-invest-v6.2';
-const ASSETS = ['./index.html', './app.js?v=6.2', './manifest.webmanifest',
-  './icon-192.png', './icon-512.png', './icon.svg', './market.json'];
+const CACHE = 'bh-invest-v6.3';
+const ASSETS = ['./index.html', './app.js?v=6.3', './manifest.webmanifest',
+  './icon-192.png', './icon-512.png', './icon.svg','./seed.js','./bh-mark.svg','./masthead.webp', './market.json'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)
@@ -10,7 +10,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(key => /^bh-invest-v(?:[1-6]|6\.1)$/.test(key)).map(key => caches.delete(key))
+    keys.filter(key => /^bh-invest-v(?:[1-6]|6\.[12])$/.test(key)).map(key => caches.delete(key))
   )).then(() => self.clients.claim()));
 });
 
@@ -31,5 +31,3 @@ self.addEventListener('fetch', event => {
     return (await cache.match(request)) || fetch(request);
   }));
 });
-
-
