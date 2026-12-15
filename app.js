@@ -319,14 +319,28 @@ function accept(next) {
   snapshot=merged;
   document.querySelectorAll?.('.chart-host[data-mode="saved"]').forEach(host=>mountChart(host,host.dataset.symbol,host.dataset.interval));
 }
-function update() {
+async function latestSnapshot(manual) {
+  if (manual) {
+    try {
+      const response = await fetch('https://api.github.com/repos/fntlvj08-boop/market-terminal/contents/market.json?ref=main', {
+        headers: {Accept: 'application/vnd.github.raw+json'}, cache: 'no-store', signal: AbortSignal.timeout(6000)
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (instant(data.at) && data.rows?.length && Array.isArray(data.news?.kr) && Array.isArray(data.news?.us)) return data;
+      }
+    } catch {}
+  }
+  const url=window.previewOnly?'https://raw.githubusercontent.com/fntlvj08-boop/market-terminal/main/market.json':'./market.json';
+  const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw Error('snapshot unavailable');
+  return response.json();
+}
+function update(manual=false) {
   if (pending) return pending;
   pending=(async()=>{
     try {
-      const url=window.previewOnly?'https://raw.githubusercontent.com/fntlvj08-boop/market-terminal/main/market.json':'./market.json';
-      const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if(!res.ok)throw Error('snapshot unavailable');
-      const received=await res.json();
+      const received=await latestSnapshot(manual);
       const prior=snapshot;
       accept(received);
       if(!window.previewOnly){try{localStorage.setItem(storageKey,JSON.stringify(snapshot))}catch{}}
@@ -358,7 +372,8 @@ async function refreshAll(){
   button.disabled=true;button.textContent='전체 확인 중…';
   status.textContent='최근 수집본을 조회하고 있습니다.';
   try{
-    const result=await update();
+    if(pending)await pending;
+    const result=await update(true);
     if(!result){status.textContent=snapshot?'연결 실패 · 마지막 정상 데이터 유지':'연결 실패 · 저장된 데이터 없음';return}
     const {prior,latest,older}=result;
     const prices=new Map((prior?.rows||[]).map(row=>[row.section+'|'+row.name,row.price]));
@@ -367,6 +382,17 @@ async function refreshAll(){
     const label=older?'이전 응답 · 최신 저장본 유지':prior?.at===latest.at?'새 수집본 없음':'수집본 반영';
     const checked=time(new Date(),{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
     status.textContent=checked+' KST 확인 · '+label+' · '+latest.rows.length+'개 시세'+(prior?' 중 가격 변경 '+changed+'개':'')+(stale?' · 미수신/이전값 '+stale+'개':'')+' · 뉴스 '+(latest.news.kr.length+latest.news.us.length)+'건';
-  }finally{button.disabled=false;button.textContent='전체 데이터 업데이트'}
+  }finally{button.disabled=false;button.textContent='최근 수집본 불러오기'}
 }
 $('refresh').onclick=refreshAll;
+$('refresh').textContent='최근 수집본 불러오기';
+if(typeof document.createElement==='function'){
+  const trigger=document.createElement('a');
+  trigger.textContent='새 시세 수집 실행 ↗';
+  trigger.href='https://github.com/fntlvj08-boop/market-terminal/actions/workflows/refresh.yml';
+  trigger.target='_blank';
+  trigger.rel='noopener noreferrer';
+  trigger.style.marginInlineStart='0.8em';
+  trigger.onclick=()=>{ $('batch-status').textContent='GitHub에서 Run workflow를 눌러 수집을 시작하세요. 완료 후 최근 수집본을 불러오세요.'; };
+  $('refresh').after(trigger);
+}
